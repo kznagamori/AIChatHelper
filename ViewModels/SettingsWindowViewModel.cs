@@ -73,6 +73,15 @@ public partial class SettingsWindowViewModel : ObservableObject
 	private ServiceExecutorSettingsItem? _selectedServiceExecutor;
 
 	[ObservableProperty]
+	private bool _signInWarningEnabled;
+
+	[ObservableProperty]
+	private int _signInWarningDetectionDelayMs = 800;
+
+	[ObservableProperty]
+	private ServiceSignInDetectorSettingsItem? _selectedServiceSignInDetector;
+
+	[ObservableProperty]
 	private int _activeLeftTabIndex;
 
 	[ObservableProperty]
@@ -115,6 +124,7 @@ public partial class SettingsWindowViewModel : ObservableObject
 	public ObservableCollection<ChatSiteSettingsItem> ChatSites { get; } = new();
 	public ObservableCollection<EditableStringItem> InputSelectors { get; } = new();
 	public ObservableCollection<ServiceExecutorSettingsItem> ServiceExecutors { get; } = new();
+	public ObservableCollection<ServiceSignInDetectorSettingsItem> ServiceSignInDetectors { get; } = new();
 	public ObservableCollection<LeftPaneTabStateItem> LeftPaneTabs { get; } = new();
 
 	public IReadOnlyList<string> UnsupportedServiceBehaviorOptions { get; } = new[] { "InputOnly", "ShowWarning" };
@@ -361,6 +371,213 @@ public partial class SettingsWindowViewModel : ObservableObject
 	}
 
 	[RelayCommand]
+	private void AddServiceSignInDetector()
+	{
+		var item = new ServiceSignInDetectorSettingsItem { ServiceName = "New Service" };
+		item.HostPatterns.Add(new EditableStringItem { Value = "example.com" });
+		item.SignedOutPathPrefixes.Add(new EditableStringItem { Value = "/login" });
+		item.SelectedHostPattern = item.HostPatterns[0];
+		item.SelectedSignedOutPathPrefix = item.SignedOutPathPrefixes[0];
+		ServiceSignInDetectors.Add(item);
+		SelectedServiceSignInDetector = item;
+	}
+
+	[RelayCommand]
+	private void RemoveServiceSignInDetector()
+	{
+		if (ServiceSignInDetectors.Count <= 1)
+		{
+			StatusMessage = "サービス別検出設定は1件以上必要です。";
+			return;
+		}
+
+		RemoveSelectedItem(
+			ServiceSignInDetectors,
+			SelectedServiceSignInDetector,
+			item => SelectedServiceSignInDetector = item);
+	}
+
+	[RelayCommand]
+	private void MoveServiceSignInDetectorUp()
+	{
+		MoveSelectedItem(ServiceSignInDetectors, SelectedServiceSignInDetector, -1);
+	}
+
+	[RelayCommand]
+	private void MoveServiceSignInDetectorDown()
+	{
+		MoveSelectedItem(ServiceSignInDetectors, SelectedServiceSignInDetector, 1);
+	}
+
+	[RelayCommand]
+	private void AddSignInHostPattern()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			AddEditableValue(
+				SelectedServiceSignInDetector.HostPatterns,
+				item => SelectedServiceSignInDetector.SelectedHostPattern = item,
+				"example.com");
+		}
+	}
+
+	[RelayCommand]
+	private void RemoveSignInHostPattern()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			RemoveSelectedItem(
+				SelectedServiceSignInDetector.HostPatterns,
+				SelectedServiceSignInDetector.SelectedHostPattern,
+				item => SelectedServiceSignInDetector.SelectedHostPattern = item);
+		}
+	}
+
+	[RelayCommand]
+	private void MoveSignInHostPatternUp()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			MoveSelectedItem(SelectedServiceSignInDetector.HostPatterns, SelectedServiceSignInDetector.SelectedHostPattern, -1);
+		}
+	}
+
+	[RelayCommand]
+	private void MoveSignInHostPatternDown()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			MoveSelectedItem(SelectedServiceSignInDetector.HostPatterns, SelectedServiceSignInDetector.SelectedHostPattern, 1);
+		}
+	}
+
+	[RelayCommand]
+	private void AddSignedOutPathPrefix()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			AddEditableValue(
+				SelectedServiceSignInDetector.SignedOutPathPrefixes,
+				item => SelectedServiceSignInDetector.SelectedSignedOutPathPrefix = item,
+				"/login");
+		}
+	}
+
+	[RelayCommand]
+	private void RemoveSignedOutPathPrefix()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			RemoveSelectedItem(
+				SelectedServiceSignInDetector.SignedOutPathPrefixes,
+				SelectedServiceSignInDetector.SelectedSignedOutPathPrefix,
+				item => SelectedServiceSignInDetector.SelectedSignedOutPathPrefix = item);
+		}
+	}
+
+	[RelayCommand]
+	private void MoveSignedOutPathPrefixUp()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			MoveSelectedItem(SelectedServiceSignInDetector.SignedOutPathPrefixes, SelectedServiceSignInDetector.SelectedSignedOutPathPrefix, -1);
+		}
+	}
+
+	[RelayCommand]
+	private void MoveSignedOutPathPrefixDown()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			MoveSelectedItem(SelectedServiceSignInDetector.SignedOutPathPrefixes, SelectedServiceSignInDetector.SelectedSignedOutPathPrefix, 1);
+		}
+	}
+
+	[RelayCommand]
+	private void AddSignedOutSelector()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			AddEditableValue(
+				SelectedServiceSignInDetector.SignedOutSelectors,
+				item => SelectedServiceSignInDetector.SelectedSignedOutSelector = item,
+				"a[href^=\"/login\"]");
+		}
+	}
+
+	[RelayCommand]
+	private void RemoveSignedOutSelector()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			RemoveSelectedItem(
+				SelectedServiceSignInDetector.SignedOutSelectors,
+				SelectedServiceSignInDetector.SelectedSignedOutSelector,
+				item => SelectedServiceSignInDetector.SelectedSignedOutSelector = item);
+		}
+	}
+
+	[RelayCommand]
+	private void MoveSignedOutSelectorUp()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			MoveSelectedItem(SelectedServiceSignInDetector.SignedOutSelectors, SelectedServiceSignInDetector.SelectedSignedOutSelector, -1);
+		}
+	}
+
+	[RelayCommand]
+	private void MoveSignedOutSelectorDown()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			MoveSelectedItem(SelectedServiceSignInDetector.SignedOutSelectors, SelectedServiceSignInDetector.SelectedSignedOutSelector, 1);
+		}
+	}
+
+	[RelayCommand]
+	private void AddSignedInSelector()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			AddEditableValue(
+				SelectedServiceSignInDetector.SignedInSelectors,
+				item => SelectedServiceSignInDetector.SelectedSignedInSelector = item,
+				"[data-testid=\"account-menu-button\"]");
+		}
+	}
+
+	[RelayCommand]
+	private void RemoveSignedInSelector()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			RemoveSelectedItem(
+				SelectedServiceSignInDetector.SignedInSelectors,
+				SelectedServiceSignInDetector.SelectedSignedInSelector,
+				item => SelectedServiceSignInDetector.SelectedSignedInSelector = item);
+		}
+	}
+
+	[RelayCommand]
+	private void MoveSignedInSelectorUp()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			MoveSelectedItem(SelectedServiceSignInDetector.SignedInSelectors, SelectedServiceSignInDetector.SelectedSignedInSelector, -1);
+		}
+	}
+
+	[RelayCommand]
+	private void MoveSignedInSelectorDown()
+	{
+		if (SelectedServiceSignInDetector != null)
+		{
+			MoveSelectedItem(SelectedServiceSignInDetector.SignedInSelectors, SelectedServiceSignInDetector.SelectedSignedInSelector, 1);
+		}
+	}
+
+	[RelayCommand]
 	private void OpenRepositoryUrl()
 	{
 		OpenUrl(RepositoryUrl);
@@ -451,6 +668,30 @@ public partial class SettingsWindowViewModel : ObservableObject
 		}
 		SelectedServiceExecutor = ServiceExecutors.FirstOrDefault();
 
+		var signInWarningSettings = config.Config.SignInWarningSettings;
+		SignInWarningEnabled = signInWarningSettings.Enabled;
+		SignInWarningDetectionDelayMs = signInWarningSettings.DetectionDelayMs;
+
+		ServiceSignInDetectors.Clear();
+		foreach (var detector in signInWarningSettings.ServiceDetectors)
+		{
+			var item = new ServiceSignInDetectorSettingsItem
+			{
+				ServiceName = detector.ServiceName
+			};
+
+			CopyEditableValues(detector.HostPatterns, item.HostPatterns);
+			CopyEditableValues(detector.SignedOutPathPrefixes, item.SignedOutPathPrefixes);
+			CopyEditableValues(detector.SignedOutSelectors, item.SignedOutSelectors);
+			CopyEditableValues(detector.SignedInSelectors, item.SignedInSelectors);
+			item.SelectedHostPattern = item.HostPatterns.FirstOrDefault();
+			item.SelectedSignedOutPathPrefix = item.SignedOutPathPrefixes.FirstOrDefault();
+			item.SelectedSignedOutSelector = item.SignedOutSelectors.FirstOrDefault();
+			item.SelectedSignedInSelector = item.SignedInSelectors.FirstOrDefault();
+			ServiceSignInDetectors.Add(item);
+		}
+		SelectedServiceSignInDetector = ServiceSignInDetectors.FirstOrDefault();
+
 		var tabRestoreSettings = config.Config.TabRestoreSettings;
 		SaveAndRestoreTabUrls = tabRestoreSettings.SaveAndRestoreTabUrls;
 		AlwaysRestoreInitialTabs = tabRestoreSettings.AlwaysRestoreInitialTabs;
@@ -512,6 +753,21 @@ public partial class SettingsWindowViewModel : ObservableObject
 					SaveAndRestoreTabUrls = SaveAndRestoreTabUrls,
 					AlwaysRestoreInitialTabs = AlwaysRestoreInitialTabs
 				},
+				SignInWarningSettings = new SignInWarningSettings
+				{
+					Enabled = SignInWarningEnabled,
+					DetectionDelayMs = SignInWarningDetectionDelayMs,
+					ServiceDetectors = ServiceSignInDetectors
+						.Select(item => new ServiceSignInDetectorSettings
+						{
+							ServiceName = item.ServiceName ?? string.Empty,
+							HostPatterns = item.HostPatterns.Select(value => value.Value ?? string.Empty).ToList(),
+							SignedOutPathPrefixes = item.SignedOutPathPrefixes.Select(value => value.Value ?? string.Empty).ToList(),
+							SignedOutSelectors = item.SignedOutSelectors.Select(value => value.Value ?? string.Empty).ToList(),
+							SignedInSelectors = item.SignedInSelectors.Select(value => value.Value ?? string.Empty).ToList()
+						})
+						.ToList()
+				},
 				ExecuteAfterSendSettings = new ExecuteAfterSendSettings
 				{
 					ExecutionTimeoutMs = ExecutionTimeoutMs,
@@ -570,6 +826,24 @@ public partial class SettingsWindowViewModel : ObservableObject
 		{
 			StatusMessage = $"リンクを開けません: {ex.Message}";
 		}
+	}
+
+	private static void CopyEditableValues(IEnumerable<string> source, ObservableCollection<EditableStringItem> destination)
+	{
+		foreach (var value in source)
+		{
+			destination.Add(new EditableStringItem { Value = value });
+		}
+	}
+
+	private static void AddEditableValue(
+		ObservableCollection<EditableStringItem> items,
+		Action<EditableStringItem?> updateSelection,
+		string value)
+	{
+		var item = new EditableStringItem { Value = value };
+		items.Add(item);
+		updateSelection(item);
 	}
 
 	private static void RemoveSelectedItem<T>(ObservableCollection<T> items, T? selectedItem, Action<T?> updateSelection)
@@ -649,6 +923,32 @@ public partial class ServiceExecutorSettingsItem : ObservableObject
 
 	public ObservableCollection<EditableStringItem> UrlPatterns { get; } = new();
 	public ObservableCollection<EditableStringItem> SubmitButtonSelectors { get; } = new();
+}
+
+/// <summary>
+/// 設定画面で編集するサービス別サインイン検出ルールを表します。
+/// </summary>
+public partial class ServiceSignInDetectorSettingsItem : ObservableObject
+{
+	[ObservableProperty]
+	private string _serviceName = string.Empty;
+
+	[ObservableProperty]
+	private EditableStringItem? _selectedHostPattern;
+
+	[ObservableProperty]
+	private EditableStringItem? _selectedSignedOutPathPrefix;
+
+	[ObservableProperty]
+	private EditableStringItem? _selectedSignedOutSelector;
+
+	[ObservableProperty]
+	private EditableStringItem? _selectedSignedInSelector;
+
+	public ObservableCollection<EditableStringItem> HostPatterns { get; } = new();
+	public ObservableCollection<EditableStringItem> SignedOutPathPrefixes { get; } = new();
+	public ObservableCollection<EditableStringItem> SignedOutSelectors { get; } = new();
+	public ObservableCollection<EditableStringItem> SignedInSelectors { get; } = new();
 }
 
 public partial class LeftPaneTabStateItem : ObservableObject

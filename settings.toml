@@ -41,6 +41,54 @@ SaveAndRestoreTabUrls = false
 # true: 保存済みタブより優先して、ChatSites を登録順に各 1 タブずつ初期 URL で開く
 AlwaysRestoreInitialTabs = false
 
+[Config.SignInWarningSettings]
+# true: 未サインイン時の質問内容の取り扱いリスクを警告する
+Enabled = false
+# ナビゲーションまたはアクティブ項目変更後、DOM 判定まで待つ時間
+DetectionDelayMs = 800
+
+[[Config.SignInWarningSettings.ServiceDetectors]]
+ServiceName = "ChatGPT"
+HostPatterns = ["chatgpt.com", "chat.openai.com"]
+SignedOutPathPrefixes = ["/auth/login", "/auth/signup"]
+SignedOutSelectors = [
+	'[data-testid="login-button"]',
+	'a[href^="/auth/login"]',
+]
+SignedInSelectors = [
+	'[data-testid="profile-button"]',
+	'[data-testid="account-menu-button"]',
+]
+
+[[Config.SignInWarningSettings.ServiceDetectors]]
+ServiceName = "Gemini"
+HostPatterns = ["gemini.google.com"]
+SignedOutPathPrefixes = []
+SignedOutSelectors = [
+	'body.viewer-signed-out',
+	'a[href*="accounts.google.com/ServiceLogin"]',
+	'a[href*="accounts.google.com/v3/signin"]',
+]
+SignedInSelectors = [
+	'a[aria-label*="Google Account"]',
+	'a[aria-label*="Google アカウント"]',
+	'button[aria-label*="Google Account"]',
+	'button[aria-label*="Google アカウント"]',
+]
+
+[[Config.SignInWarningSettings.ServiceDetectors]]
+ServiceName = "Claude"
+HostPatterns = ["claude.ai"]
+SignedOutPathPrefixes = ["/login", "/signup"]
+SignedOutSelectors = [
+	'a[href^="/login"]',
+	'form input[type="email"]',
+]
+SignedInSelectors = [
+	'[data-testid="user-menu-button"]',
+	'[data-testid="user-menu"]',
+]
+
 [Config.ExecuteAfterSendSettings]
 # 実行ボタン探索の最大待ち時間
 ExecutionTimeoutMs = 3000

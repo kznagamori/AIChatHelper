@@ -50,16 +50,37 @@ internal static class ChatTabUrlPolicy
 		}
 
 		if (!Uri.TryCreate(normalizedCandidate, UriKind.Absolute, out var candidateUri) ||
-			!Uri.TryCreate((site.Url ?? string.Empty).Trim(), UriKind.Absolute, out var registeredUri) ||
-			!IsHttpScheme(candidateUri.Scheme) ||
-			!IsHttpScheme(registeredUri.Scheme) ||
-			!string.Equals(candidateUri.Scheme, registeredUri.Scheme, StringComparison.OrdinalIgnoreCase) ||
-			!string.IsNullOrEmpty(candidateUri.UserInfo))
+			!IsAllowedForRegisteredSite(site, candidateUri))
 		{
 			return false;
 		}
 
 		if (candidateUri.AbsoluteUri.Length > MaxPersistedUrlLength)
+		{
+			return false;
+		}
+
+		uri = candidateUri;
+		return true;
+	}
+
+	/// <summary>
+	/// 実行時の候補 URL が登録サイトと同じスキーム、ホスト、または DNS サブドメインに属するか検証します。
+	/// </summary>
+	/// <param name="site">URL の登録元となるチャットサイト。</param>
+	/// <param name="candidateUri">判定する絶対 URL。</param>
+	/// <returns>登録サイトの許可範囲内にある場合は <see langword="true"/>。</returns>
+	internal static bool IsAllowedForRegisteredSite(ChatSite site, Uri candidateUri)
+	{
+		ArgumentNullException.ThrowIfNull(site);
+		ArgumentNullException.ThrowIfNull(candidateUri);
+
+		if (!candidateUri.IsAbsoluteUri ||
+			!Uri.TryCreate((site.Url ?? string.Empty).Trim(), UriKind.Absolute, out var registeredUri) ||
+			!IsHttpScheme(candidateUri.Scheme) ||
+			!IsHttpScheme(registeredUri.Scheme) ||
+			!string.Equals(candidateUri.Scheme, registeredUri.Scheme, StringComparison.OrdinalIgnoreCase) ||
+			!string.IsNullOrEmpty(candidateUri.UserInfo))
 		{
 			return false;
 		}
@@ -73,7 +94,6 @@ internal static class ChatTabUrlPolicy
 
 		if (string.Equals(candidateHost, registeredHost, StringComparison.OrdinalIgnoreCase))
 		{
-			uri = candidateUri;
 			return true;
 		}
 
@@ -87,7 +107,6 @@ internal static class ChatTabUrlPolicy
 			return false;
 		}
 
-		uri = candidateUri;
 		return true;
 	}
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Automation;
@@ -21,6 +22,9 @@ namespace AIChatHelper.Views;
 
 public partial class MainWindow : Window
 {
+	private const string SignInWarningHelpText =
+		"未サインインの可能性があります。サインインするまで使用しないでください。";
+
 	/// <summary>
 	/// 左ペイン内のチャット内容をどの方向で表示するかを表します。
 	/// </summary>
@@ -29,6 +33,16 @@ public partial class MainWindow : Window
 		Tab,
 		VerticalSplit,
 		HorizontalSplit
+	}
+
+	/// <summary>
+	/// 設定画面を閉じた後に行うサインイン判定の種類を表します。
+	/// </summary>
+	private enum SignInWarningReloadAction
+	{
+		None,
+		RequestCurrentCycle,
+		BeginDisplayCycle
 	}
 
 	public static readonly DependencyProperty ActiveChatCommandTargetProperty =
@@ -40,6 +54,7 @@ public partial class MainWindow : Window
 
 	private readonly Core.Factory.IWindowFactory? _windowFactory;
 	private readonly Core.Services.ISettingsService? _settingsService;
+	private readonly Core.Services.IServiceSignInDetector? _serviceSignInDetector;
 	private readonly List<ChatSite> _chatSites = new();
 	private readonly Dictionary<string, int> _tabNameCounts = new(StringComparer.OrdinalIgnoreCase);
 	private readonly List<ChatTabViewState> _chatTabStates = new();
@@ -58,6 +73,11 @@ public partial class MainWindow : Window
 	private bool _saveAndRestoreTabUrls;
 	private bool _alwaysRestoreInitialTabs;
 	private bool _isSystemThemeEventSubscribed;
+	private SignInWarningSettings _signInWarningSettings = new();
+	private long _signInWarningSettingsGeneration;
+	private bool _isSignInWarningDialogOpen;
+	private bool _isExternalReactivationPending;
+	private bool _isClosing;
 
 	public object? ActiveChatCommandTarget
 	{
@@ -89,13 +109,26 @@ public partial class MainWindow : Window
 		public Grid ContentElement { get; }
 		public WebView2 WebView { get; }
 		public string CurrentUrl { get; set; }
+		public bool IsNavigationInProgress { get; set; }
+		public long NavigationGeneration { get; set; }
+		public long LastCompletedNavigationGeneration { get; set; } = -1;
+		public ulong? ActiveNavigationId { get; set; }
+		public long DisplayCycleGeneration { get; set; }
+		public long LastWarnedDisplayCycleGeneration { get; set; } = -1;
+		public ServiceSignInStatus LastKnownSignInStatus { get; set; } = ServiceSignInStatus.Unknown;
+		public long SignInCheckRequestGeneration { get; set; }
+		public CancellationTokenSource? SignInCheckCancellationTokenSource { get; set; }
 
 		/// <summary>
 		/// 初期表示前の一時的な about:blank 以外を通知済みかどうかを取得または設定します。
 		/// </summary>
 		public bool HasObservedNonTransientSource { get; set; }
+		public Border? TabHeaderWarningBorder { get; set; }
+		public PackIcon? TabHeaderWarningIcon { get; set; }
+		public Button? TabCloseButton { get; set; }
 		public Border? SplitPaneBorder { get; set; }
 		public ContentControl? SplitContentHost { get; set; }
+		public PackIcon? SplitWarningIcon { get; set; }
 		public Button? SplitCloseButton { get; set; }
 	}
 
@@ -106,16 +139,20 @@ public partial class MainWindow : Window
 		SizeChanged += MainWindow_SizeOrPositionChanged;
 		LocationChanged += MainWindow_LocationChanged;
 		StateChanged += MainWindow_StateChanged;
+		Activated += MainWindow_Activated;
+		Deactivated += MainWindow_Deactivated;
 	}
 
 	public MainWindow(Core.Factory.IWindowFactory windowFactory,
 					ViewModels.MainWindowViewModel viewModel,
-					Core.Services.ISettingsService settingsService)
+					Core.Services.ISettingsService settingsService,
+					Core.Services.IServiceSignInDetector serviceSignInDetector)
 		: this()
 	{
 		DataContext = viewModel;
 		_windowFactory = windowFactory;
 		_settingsService = settingsService;
+		_serviceSignInDetector = serviceSignInDetector;
 		_mainViewModel = viewModel;
 
 		// メインのGridを参照として保持
@@ -126,6 +163,7 @@ public partial class MainWindow : Window
 		_restoreWindowPosition = uiState.RestoreWindowPosition;
 		_saveAndRestoreTabUrls = config.Config.TabRestoreSettings.SaveAndRestoreTabUrls;
 		_alwaysRestoreInitialTabs = config.Config.TabRestoreSettings.AlwaysRestoreInitialTabs;
+		_signInWarningSettings = config.Config.SignInWarningSettings;
 		RestoreWindowPlacement(uiState);
 
 		// 保存モードと実効テーマを分離し、System の場合は Windows の現在値を適用する。
@@ -242,7 +280,12 @@ public partial class MainWindow : Window
 			Content = grid,
 			Tag = site
 		};
-		item.Header = CreateTabHeader(item, displayName);
+		item.Header = CreateTabHeader(
+			item,
+			displayName,
+			out var tabHeaderWarningBorder,
+			out var tabHeaderWarningIcon,
+			out var tabCloseButton);
 
 		var tabState = new ChatTabViewState(
 			site,
@@ -250,9 +293,15 @@ public partial class MainWindow : Window
 			item,
 			grid,
 			browser,
-			launchUri.AbsoluteUri);
+			launchUri.AbsoluteUri)
+		{
+			TabHeaderWarningBorder = tabHeaderWarningBorder,
+			TabHeaderWarningIcon = tabHeaderWarningIcon,
+			TabCloseButton = tabCloseButton
+		};
 		_chatTabStates.Add(tabState);
 		_chatTabStatesByItem[item] = tabState;
+		UpdateSignInWarningVisualState(tabState);
 
 		TabControlMain.Items.Add(item);
 		try
@@ -469,12 +518,27 @@ public partial class MainWindow : Window
 		return 1;
 	}
 
-	private FrameworkElement CreateTabHeader(TabItem tabItem, string displayName)
+	private FrameworkElement CreateTabHeader(
+		TabItem tabItem,
+		string displayName,
+		out Border warningBorder,
+		out PackIcon warningIcon,
+		out Button closeButton)
 	{
 		var panel = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
 			VerticalAlignment = VerticalAlignment.Center
+		};
+
+		warningIcon = new PackIcon
+		{
+			Kind = PackIconKind.Alert,
+			Width = 16,
+			Height = 16,
+			Margin = new Thickness(0, 0, 4, 0),
+			VerticalAlignment = VerticalAlignment.Center,
+			Visibility = Visibility.Hidden
 		};
 
 		var textBlock = new TextBlock
@@ -486,7 +550,7 @@ public partial class MainWindow : Window
 			Margin = new Thickness(0, 0, 4, 0)
 		};
 
-		var closeButton = new Button
+		closeButton = new Button
 		{
 			Width = 22,
 			Height = 22,
@@ -509,9 +573,16 @@ public partial class MainWindow : Window
 		closeButton.PreviewMouseLeftButtonDown += CloseTabButton_PreviewMouseLeftButtonDown;
 		closeButton.Click += CloseTabButton_Click;
 
+		panel.Children.Add(warningIcon);
 		panel.Children.Add(textBlock);
 		panel.Children.Add(closeButton);
-		return panel;
+
+		warningBorder = new Border
+		{
+			BorderThickness = new Thickness(0),
+			Child = panel
+		};
+		return warningBorder;
 	}
 
 	private void CloseTabButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -575,8 +646,9 @@ public partial class MainWindow : Window
 			return;
 		}
 
-		DetachTabHeaderEvents(tabItem);
+		DetachTabHeaderEvents(tabState);
 		DetachSplitPane(tabState);
+		InvalidateSignInCheck(tabState);
 
 		if (ReferenceEquals(tabItem.Content, tabState.ContentElement))
 		{
@@ -627,11 +699,30 @@ public partial class MainWindow : Window
 		}
 	}
 
+	/// <summary>
+	/// 管理対象タブのヘッダーイベントと保持参照を解除します。
+	/// </summary>
+	private void DetachTabHeaderEvents(ChatTabViewState tabState)
+	{
+		if (tabState.TabCloseButton != null)
+		{
+			tabState.TabCloseButton.PreviewMouseLeftButtonDown -= CloseTabButton_PreviewMouseLeftButtonDown;
+			tabState.TabCloseButton.Click -= CloseTabButton_Click;
+			tabState.TabCloseButton.Tag = null;
+		}
+
+		tabState.TabHeaderWarningBorder = null;
+		tabState.TabHeaderWarningIcon = null;
+		tabState.TabCloseButton = null;
+	}
+
 	private void DetachAndDisposeWebView(Grid ownerGrid, WebView2 webView)
 	{
 		if (webView.CoreWebView2 is { } coreWebView)
 		{
 			coreWebView.SourceChanged -= CoreWebView2_SourceChanged;
+			coreWebView.NavigationStarting -= CoreWebView2_NavigationStarting;
+			coreWebView.NavigationCompleted -= CoreWebView2_NavigationCompleted;
 			_chatTabStatesByCoreWebView.Remove(coreWebView);
 		}
 
@@ -683,8 +774,12 @@ public partial class MainWindow : Window
 		{
 			// 名前付きハンドラーを使い、タブ破棄時に確実に解除できるようにする。
 			webView.CoreWebView2.SourceChanged -= CoreWebView2_SourceChanged;
+			webView.CoreWebView2.NavigationStarting -= CoreWebView2_NavigationStarting;
+			webView.CoreWebView2.NavigationCompleted -= CoreWebView2_NavigationCompleted;
 			_chatTabStatesByCoreWebView[webView.CoreWebView2] = tabState;
 			webView.CoreWebView2.SourceChanged += CoreWebView2_SourceChanged;
+			webView.CoreWebView2.NavigationStarting += CoreWebView2_NavigationStarting;
+			webView.CoreWebView2.NavigationCompleted += CoreWebView2_NavigationCompleted;
 		}
 
 		try
@@ -699,6 +794,56 @@ public partial class MainWindow : Window
 		{
 			Debug.WriteLine($"WebView2テーマ設定エラー: {ex.GetType().Name}");
 		}
+	}
+
+	/// <summary>
+	/// 新しいトップレベルナビゲーションの開始時に、以前のサインイン判定を無効化します。
+	/// </summary>
+	private void CoreWebView2_NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+	{
+		if (sender is not CoreWebView2 coreWebView ||
+			!_chatTabStatesByCoreWebView.TryGetValue(coreWebView, out var tabState))
+		{
+			return;
+		}
+
+		InvalidateSignInCheck(tabState);
+		tabState.IsNavigationInProgress = true;
+		tabState.NavigationGeneration++;
+		tabState.ActiveNavigationId = e.NavigationId;
+	}
+
+	/// <summary>
+	/// 正常なトップレベルナビゲーション完了後に、アクティブなタブの判定を予約します。
+	/// </summary>
+	private void CoreWebView2_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+	{
+		if (sender is not CoreWebView2 coreWebView ||
+			!_chatTabStatesByCoreWebView.TryGetValue(coreWebView, out var tabState))
+		{
+			return;
+		}
+
+		if (tabState.ActiveNavigationId.HasValue && tabState.ActiveNavigationId.Value != e.NavigationId)
+		{
+			return;
+		}
+
+		// 初期化直後など NavigationStarting を観測できなかった場合も、完了世代を一意にする。
+		if (!tabState.ActiveNavigationId.HasValue)
+		{
+			tabState.NavigationGeneration++;
+		}
+
+		tabState.ActiveNavigationId = null;
+		tabState.IsNavigationInProgress = false;
+		if (!e.IsSuccess)
+		{
+			return;
+		}
+
+		tabState.LastCompletedNavigationGeneration = tabState.NavigationGeneration;
+		RequestSignInCheck(tabState);
 	}
 
 	/// <summary>
@@ -726,6 +871,11 @@ public partial class MainWindow : Window
 		if (_saveAndRestoreTabUrls && !_alwaysRestoreInitialTabs)
 		{
 			RequestDebouncedUiStateSave();
+		}
+
+		if (!e.IsNewDocument && !tabState.IsNavigationInProgress)
+		{
+			RequestSignInCheck(tabState);
 		}
 	}
 
@@ -775,6 +925,13 @@ public partial class MainWindow : Window
 			tabState = null;
 		}
 
+		var previousActiveTabState = _activeChatTabState;
+		var activeTabChanged = !ReferenceEquals(previousActiveTabState, tabState);
+		if (activeTabChanged && previousActiveTabState != null)
+		{
+			InvalidateSignInCheck(previousActiveTabState);
+		}
+
 		_activeChatTabState = tabState;
 		ActiveChatCommandTarget = tabState?.ContentElement;
 
@@ -791,8 +948,282 @@ public partial class MainWindow : Window
 			}
 		}
 
-		UpdateSplitPaneActiveStates();
+		UpdateSignInWarningVisualStates();
 		RequestDebouncedUiStateSave();
+		if (activeTabChanged)
+		{
+			BeginSignInDisplayCycle(tabState);
+		}
+	}
+
+	/// <summary>
+	/// タブが新たに表示されたことを記録し、その表示サイクルのサインイン判定を予約します。
+	/// </summary>
+	private void BeginSignInDisplayCycle(ChatTabViewState? tabState)
+	{
+		if (tabState == null ||
+			!_chatTabStates.Contains(tabState) ||
+			!_signInWarningSettings.Enabled ||
+			_isSettingsWindowOpen ||
+			_isSignInWarningDialogOpen ||
+			_isClosing)
+		{
+			return;
+		}
+
+		tabState.DisplayCycleGeneration++;
+		RequestSignInCheck(tabState);
+	}
+
+	/// <summary>
+	/// 現在の画面状態が許す場合に、指定タブのサインイン判定を遅延実行します。
+	/// </summary>
+	private void RequestSignInCheck(ChatTabViewState? tabState)
+	{
+		if (tabState == null)
+		{
+			return;
+		}
+
+		InvalidateSignInCheck(tabState);
+		if (!CanRunSignInCheck(tabState) || tabState.WebView.CoreWebView2 is not { } coreWebView)
+		{
+			return;
+		}
+
+		var cancellation = new CancellationTokenSource();
+		tabState.SignInCheckCancellationTokenSource = cancellation;
+		var requestGeneration = tabState.SignInCheckRequestGeneration;
+		var navigationGeneration = tabState.NavigationGeneration;
+		var settingsGeneration = _signInWarningSettingsGeneration;
+		var displayCycleGeneration = tabState.DisplayCycleGeneration;
+		var source = coreWebView.Source;
+		var settings = _signInWarningSettings;
+
+		_ = RunSignInCheckAsync(
+			tabState,
+			coreWebView,
+			settings,
+			source,
+			requestGeneration,
+			navigationGeneration,
+			settingsGeneration,
+			displayCycleGeneration,
+			cancellation);
+	}
+
+	/// <summary>
+	/// 遅延後も要求が最新であることを確認し、未サインイン時だけ警告します。
+	/// </summary>
+	private async Task RunSignInCheckAsync(
+		ChatTabViewState tabState,
+		CoreWebView2 coreWebView,
+		SignInWarningSettings settings,
+		string source,
+		long requestGeneration,
+		long navigationGeneration,
+		long settingsGeneration,
+		long displayCycleGeneration,
+		CancellationTokenSource cancellation)
+	{
+		try
+		{
+			if (settings.DetectionDelayMs > 0)
+			{
+				await Task.Delay(settings.DetectionDelayMs, cancellation.Token);
+			}
+
+			if (!IsSignInCheckCurrent(
+				tabState,
+				coreWebView,
+				source,
+				requestGeneration,
+				navigationGeneration,
+				settingsGeneration,
+				displayCycleGeneration))
+			{
+				return;
+			}
+
+			var result = await _serviceSignInDetector!.DetectAsync(coreWebView, tabState.Site, settings);
+			Debug.WriteLine(
+				$"[SignInWarning] service={result.ServiceName}, status={result.Status}, evidence={result.EvidenceType}, rule={result.MatchedRuleIndex}, reason={result.Reason}");
+
+			if (!IsSignInCheckCurrent(
+				tabState,
+				coreWebView,
+				source,
+				requestGeneration,
+				navigationGeneration,
+				settingsGeneration,
+				displayCycleGeneration))
+			{
+				return;
+			}
+
+			if (result.Status == ServiceSignInStatus.SignedIn)
+			{
+				tabState.LastKnownSignInStatus = ServiceSignInStatus.SignedIn;
+				UpdateSignInWarningVisualState(tabState);
+				return;
+			}
+
+			if (result.Status != ServiceSignInStatus.SignedOut)
+			{
+				return;
+			}
+
+			tabState.LastKnownSignInStatus = ServiceSignInStatus.SignedOut;
+			UpdateSignInWarningVisualState(tabState);
+
+			if (!IsSignInCheckCurrent(
+				tabState,
+				coreWebView,
+				source,
+				requestGeneration,
+				navigationGeneration,
+				settingsGeneration,
+				displayCycleGeneration) ||
+				tabState.LastWarnedDisplayCycleGeneration == displayCycleGeneration)
+			{
+				return;
+			}
+
+			ShowSignInSecurityWarning(tabState, result.ServiceName, displayCycleGeneration);
+		}
+		catch (OperationCanceledException)
+		{
+			// タブ切り替え、設定変更、終了処理による通常のキャンセル。
+		}
+		catch (Exception ex)
+		{
+			Debug.WriteLine($"[SignInWarning] 判定処理に失敗しました: {ex.GetType().Name}");
+		}
+		finally
+		{
+			if (ReferenceEquals(tabState.SignInCheckCancellationTokenSource, cancellation))
+			{
+				tabState.SignInCheckCancellationTokenSource = null;
+			}
+			cancellation.Dispose();
+		}
+	}
+
+	/// <summary>
+	/// 未サインイン状態で質問を送信しないよう促す専用のセキュリティ警告を表示します。
+	/// </summary>
+	private void ShowSignInSecurityWarning(
+		ChatTabViewState tabState,
+		string? detectedServiceName,
+		long displayCycleGeneration)
+	{
+		if (_windowFactory == null ||
+			_isSignInWarningDialogOpen ||
+			!ReferenceEquals(_activeChatTabState, tabState) ||
+			tabState.DisplayCycleGeneration != displayCycleGeneration)
+		{
+			return;
+		}
+
+		var previousWarnedGeneration = tabState.LastWarnedDisplayCycleGeneration;
+		try
+		{
+			var dialog = _windowFactory.CreateWindow<SignInSecurityWarningWindow>();
+			var serviceName = !string.IsNullOrWhiteSpace(detectedServiceName)
+				? detectedServiceName
+				: !string.IsNullOrWhiteSpace(tabState.Site.Name)
+					? tabState.Site.Name
+					: "チャットサービス";
+			dialog.Initialize(serviceName);
+			dialog.Owner = this;
+
+			_isSignInWarningDialogOpen = true;
+			tabState.LastWarnedDisplayCycleGeneration = displayCycleGeneration;
+			dialog.ShowDialog();
+		}
+		catch (Exception ex)
+		{
+			// 表示に失敗した場合は同じ表示サイクルで再試行できる状態へ戻す。
+			tabState.LastWarnedDisplayCycleGeneration = previousWarnedGeneration;
+			Debug.WriteLine($"[SignInWarning] 警告ダイアログの表示に失敗しました: {ex.GetType().Name}");
+		}
+		finally
+		{
+			_isSignInWarningDialogOpen = false;
+		}
+	}
+
+	private bool CanRunSignInCheck(ChatTabViewState tabState)
+	{
+		return _serviceSignInDetector != null &&
+			_signInWarningSettings.Enabled &&
+			!_isSettingsWindowOpen &&
+			!_isSignInWarningDialogOpen &&
+			!_isClosing &&
+			IsActive &&
+			WindowState != WindowState.Minimized &&
+			!Dispatcher.HasShutdownStarted &&
+			_chatTabStates.Contains(tabState) &&
+			ReferenceEquals(_activeChatTabState, tabState) &&
+			!tabState.IsNavigationInProgress &&
+			tabState.LastCompletedNavigationGeneration == tabState.NavigationGeneration;
+	}
+
+	private bool IsSignInCheckCurrent(
+		ChatTabViewState tabState,
+		CoreWebView2 coreWebView,
+		string source,
+		long requestGeneration,
+		long navigationGeneration,
+		long settingsGeneration,
+		long displayCycleGeneration)
+	{
+		if (!CanRunSignInCheck(tabState) ||
+			tabState.SignInCheckRequestGeneration != requestGeneration ||
+			tabState.NavigationGeneration != navigationGeneration ||
+			_signInWarningSettingsGeneration != settingsGeneration ||
+			tabState.DisplayCycleGeneration != displayCycleGeneration ||
+			!ReferenceEquals(tabState.WebView.CoreWebView2, coreWebView))
+		{
+			return false;
+		}
+
+		try
+		{
+			return string.Equals(coreWebView.Source, source, StringComparison.Ordinal);
+		}
+		catch (Exception)
+		{
+			return false;
+		}
+	}
+
+	private static void InvalidateSignInCheck(ChatTabViewState tabState)
+	{
+		tabState.SignInCheckRequestGeneration++;
+		var cancellation = tabState.SignInCheckCancellationTokenSource;
+		tabState.SignInCheckCancellationTokenSource = null;
+		if (cancellation == null)
+		{
+			return;
+		}
+
+		try
+		{
+			cancellation.Cancel();
+		}
+		finally
+		{
+			cancellation.Dispose();
+		}
+	}
+
+	private void InvalidateAllSignInChecks()
+	{
+		foreach (var tabState in _chatTabStates.ToList())
+		{
+			InvalidateSignInCheck(tabState);
+		}
 	}
 
 	private void EnsureActiveChatTab()
@@ -898,7 +1329,7 @@ public partial class MainWindow : Window
 
 		TabControlMain.Visibility = Visibility.Collapsed;
 		SplitTabContentHost.Visibility = Visibility.Visible;
-		UpdateSplitPaneActiveStates();
+		UpdateSignInWarningVisualStates();
 	}
 
 	/// <summary>
@@ -917,6 +1348,8 @@ public partial class MainWindow : Window
 				tabState.TabItem.Content = tabState.ContentElement;
 			}
 		}
+
+		UpdateSignInWarningVisualStates();
 
 		SplitTabContentHost.Visibility = Visibility.Collapsed;
 		TabControlMain.Visibility = Visibility.Visible;
@@ -960,8 +1393,20 @@ public partial class MainWindow : Window
 			Margin = new Thickness(4, 2, 4, 2),
 			Tag = tabState
 		};
+		headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
 		headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 		headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+		var warningIcon = new PackIcon
+		{
+			Kind = PackIconKind.Alert,
+			Width = 16,
+			Height = 16,
+			HorizontalAlignment = HorizontalAlignment.Center,
+			VerticalAlignment = VerticalAlignment.Center,
+			Visibility = Visibility.Hidden
+		};
+		Grid.SetColumn(warningIcon, 0);
 
 		var title = new TextBlock
 		{
@@ -971,7 +1416,7 @@ public partial class MainWindow : Window
 			Margin = new Thickness(6, 0, 4, 0)
 		};
 		title.SetResourceReference(TextBlock.ForegroundProperty, "MaterialDesign.Brush.Foreground");
-		Grid.SetColumn(title, 0);
+		Grid.SetColumn(title, 1);
 
 		var closeButton = new Button
 		{
@@ -994,8 +1439,9 @@ public partial class MainWindow : Window
 		}
 		closeButton.PreviewMouseLeftButtonDown += SplitPaneCloseButton_PreviewMouseLeftButtonDown;
 		closeButton.Click += SplitPaneCloseButton_Click;
-		Grid.SetColumn(closeButton, 1);
+		Grid.SetColumn(closeButton, 2);
 
+		headerGrid.Children.Add(warningIcon);
 		headerGrid.Children.Add(title);
 		headerGrid.Children.Add(closeButton);
 		Grid.SetRow(headerGrid, 0);
@@ -1016,7 +1462,9 @@ public partial class MainWindow : Window
 
 		tabState.SplitPaneBorder = border;
 		tabState.SplitContentHost = contentHost;
+		tabState.SplitWarningIcon = warningIcon;
 		tabState.SplitCloseButton = closeButton;
+		UpdateSignInWarningVisualState(tabState);
 
 		return border;
 	}
@@ -1095,6 +1543,7 @@ public partial class MainWindow : Window
 		}
 
 		tabState.SplitPaneBorder = null;
+		tabState.SplitWarningIcon = null;
 		tabState.SplitCloseButton = null;
 	}
 
@@ -1146,25 +1595,85 @@ public partial class MainWindow : Window
 	}
 
 	/// <summary>
-	/// アクティブな分割ペインをテーマ対応の枠線で強調します。
+	/// 全タブのサインイン警告とアクティブ状態を、一貫した優先順位で表示します。
 	/// </summary>
-	private void UpdateSplitPaneActiveStates()
+	private void UpdateSignInWarningVisualStates()
 	{
 		foreach (var tabState in _chatTabStates)
 		{
-			if (tabState.SplitPaneBorder == null)
-			{
-				continue;
-			}
-
-			var isActive = ReferenceEquals(tabState, _activeChatTabState);
-			tabState.SplitPaneBorder.BorderThickness = isActive
-				? new Thickness(2)
-				: new Thickness(1);
-			tabState.SplitPaneBorder.SetResourceReference(
-				Border.BorderBrushProperty,
-				isActive ? "MaterialDesign.Brush.Primary" : "MaterialDesign.Brush.Divider");
+			UpdateSignInWarningVisualState(tabState);
 		}
+	}
+
+	/// <summary>
+	/// 未サインイン警告をアクティブ表示より優先してタブと分割ペインへ反映します。
+	/// </summary>
+	private void UpdateSignInWarningVisualState(ChatTabViewState tabState)
+	{
+		var hasWarning = _signInWarningSettings.Enabled &&
+			tabState.LastKnownSignInStatus == ServiceSignInStatus.SignedOut;
+		var warningVisibility = hasWarning ? Visibility.Visible : Visibility.Hidden;
+		var warningBrushKey = GetSignInWarningBrushResourceKey();
+
+		if (tabState.TabHeaderWarningIcon != null)
+		{
+			tabState.TabHeaderWarningIcon.Visibility = warningVisibility;
+			tabState.TabHeaderWarningIcon.SetResourceReference(Control.ForegroundProperty, warningBrushKey);
+			tabState.TabHeaderWarningIcon.ToolTip = hasWarning ? SignInWarningHelpText : null;
+			AutomationProperties.SetHelpText(
+				tabState.TabHeaderWarningIcon,
+				hasWarning ? SignInWarningHelpText : string.Empty);
+		}
+
+		if (tabState.TabHeaderWarningBorder != null)
+		{
+			tabState.TabHeaderWarningBorder.BorderThickness = hasWarning
+				? new Thickness(0, 0, 0, 2)
+				: new Thickness(0);
+			tabState.TabHeaderWarningBorder.SetResourceReference(Border.BorderBrushProperty, warningBrushKey);
+			tabState.TabHeaderWarningBorder.ToolTip = hasWarning ? SignInWarningHelpText : null;
+			AutomationProperties.SetHelpText(
+				tabState.TabHeaderWarningBorder,
+				hasWarning ? SignInWarningHelpText : string.Empty);
+		}
+
+		if (tabState.SplitWarningIcon != null)
+		{
+			tabState.SplitWarningIcon.Visibility = warningVisibility;
+			tabState.SplitWarningIcon.SetResourceReference(Control.ForegroundProperty, warningBrushKey);
+			tabState.SplitWarningIcon.ToolTip = hasWarning ? SignInWarningHelpText : null;
+			AutomationProperties.SetHelpText(
+				tabState.SplitWarningIcon,
+				hasWarning ? SignInWarningHelpText : string.Empty);
+		}
+
+		if (tabState.SplitPaneBorder == null)
+		{
+			return;
+		}
+
+		var isActive = ReferenceEquals(tabState, _activeChatTabState);
+		tabState.SplitPaneBorder.BorderThickness = hasWarning
+			? new Thickness(isActive ? 3 : 2)
+			: new Thickness(isActive ? 2 : 1);
+		tabState.SplitPaneBorder.SetResourceReference(
+			Border.BorderBrushProperty,
+			hasWarning
+				? warningBrushKey
+				: isActive
+					? "MaterialDesign.Brush.Primary"
+					: "MaterialDesign.Brush.Divider");
+		tabState.SplitPaneBorder.ToolTip = hasWarning ? SignInWarningHelpText : null;
+		AutomationProperties.SetHelpText(
+			tabState.SplitPaneBorder,
+			hasWarning ? SignInWarningHelpText : string.Empty);
+	}
+
+	private static object GetSignInWarningBrushResourceKey()
+	{
+		return SystemParameters.HighContrast
+			? SystemColors.WindowTextBrushKey
+			: "MaterialDesign.Brush.ValidationError";
 	}
 
 	/// <summary>
@@ -1231,6 +1740,9 @@ public partial class MainWindow : Window
 		var slackHistoryView = FindName("SlackHistoryView") as Core.Controls.SlackStyleHistoryView;
 		slackHistoryView?.ScrollToLatestHistory();
 
+		// 初期ナビゲーションがアクティブ化前に完了した場合も、初回表示サイクル内で判定する。
+		RequestSignInCheck(_activeChatTabState);
+
 		// 一度だけ実行するためにイベントハンドラを削除
 		Loaded -= MainWindow_Loaded;
 	}
@@ -1248,6 +1760,50 @@ public partial class MainWindow : Window
 	private void MainWindow_StateChanged(object? sender, EventArgs e)
 	{
 		RequestDebouncedUiStateSave();
+		if (WindowState == WindowState.Minimized)
+		{
+			InvalidateAllSignInChecks();
+			_isExternalReactivationPending = true;
+		}
+		else if (IsActive)
+		{
+			ConsumeExternalReactivation();
+		}
+	}
+
+	private void MainWindow_Activated(object? sender, EventArgs e)
+	{
+		ConsumeExternalReactivation();
+	}
+
+	private void MainWindow_Deactivated(object? sender, EventArgs e)
+	{
+		InvalidateAllSignInChecks();
+		if (!_isSettingsWindowOpen &&
+			!_isSignInWarningDialogOpen &&
+			!_isClosing &&
+			WindowState != WindowState.Minimized)
+		{
+			_isExternalReactivationPending = true;
+		}
+	}
+
+	/// <summary>
+	/// 外部アプリから戻った時または最小化から復元した時に、一度だけ新しい表示サイクルを開始します。
+	/// </summary>
+	private void ConsumeExternalReactivation()
+	{
+		if (!_isExternalReactivationPending ||
+			_isSettingsWindowOpen ||
+			_isSignInWarningDialogOpen ||
+			_isClosing ||
+			WindowState == WindowState.Minimized)
+		{
+			return;
+		}
+
+		_isExternalReactivationPending = false;
+		BeginSignInDisplayCycle(_activeChatTabState);
 	}
 
 	private void MainViewModel_UiStateChanged(object? sender, EventArgs e)
@@ -1460,6 +2016,7 @@ public partial class MainWindow : Window
 
 		_isSettingsWindowOpen = true;
 		_uiStateSaveTimer.Stop();
+		InvalidateAllSignInChecks();
 		try
 		{
 			var dlg = _windowFactory.CreateWindow<SettingsWindow>();
@@ -1469,20 +2026,33 @@ public partial class MainWindow : Window
 		finally
 		{
 			// 設定画面で保存された全 UI 状態を先に適用し、古い画面値で上書きしない。
-			var reloadedUiState = ReloadUiStateOptions();
+			var reloadResult = ReloadRuntimeSettings();
 			_isSettingsWindowOpen = false;
-			if (reloadedUiState != null)
+			if (reloadResult is { } result)
 			{
-				SaveCurrentUiStateImmediately(uiStateToPreserve: reloadedUiState);
+				SaveCurrentUiStateImmediately(uiStateToPreserve: result.UiState);
+				if (result.Action == SignInWarningReloadAction.BeginDisplayCycle)
+				{
+					BeginSignInDisplayCycle(_activeChatTabState);
+				}
+				else if (result.Action == SignInWarningReloadAction.RequestCurrentCycle)
+				{
+					RequestSignInCheck(_activeChatTabState);
+				}
+			}
+			else
+			{
+				// 読込失敗時は実行中の設定と表示サイクルを維持し、開く前に取り消した判定だけを再予約する。
+				RequestSignInCheck(_activeChatTabState);
 			}
 		}
 	}
 
 	/// <summary>
-	/// settings.toml から実行中に反映可能な UI 状態を再読込し、画面へまとめて適用します。
+	/// settings.toml から実行中に反映可能な UI 状態とサインイン警告設定を再読込します。
 	/// </summary>
-	/// <returns>再読込と適用が完了した UI 状態。失敗した場合は <see langword="null"/>。</returns>
-	private UiStateSettings? ReloadUiStateOptions()
+	/// <returns>再読込した UI 状態と必要な再判定方法。失敗した場合は <see langword="null"/>。</returns>
+	private (UiStateSettings UiState, SignInWarningReloadAction Action)? ReloadRuntimeSettings()
 	{
 		if (_settingsService == null)
 		{
@@ -1496,6 +2066,16 @@ public partial class MainWindow : Window
 			var config = _settingsService.Load();
 			var uiState = config.Config.UiState;
 			var tabRestoreSettings = config.Config.TabRestoreSettings;
+			var reloadedSignInWarningSettings = config.Config.SignInWarningSettings;
+			var wasSignInWarningEnabled = _signInWarningSettings.Enabled;
+			var detectorsChanged = !AreServiceSignInDetectorsEquivalent(
+				_signInWarningSettings.ServiceDetectors,
+				reloadedSignInWarningSettings.ServiceDetectors);
+			var previousActiveTabState = _activeChatTabState;
+
+			InvalidateAllSignInChecks();
+			_signInWarningSettingsGeneration++;
+			_signInWarningSettings = reloadedSignInWarningSettings;
 			_restoreWindowPosition = uiState.RestoreWindowPosition;
 			_saveAndRestoreTabUrls = tabRestoreSettings.SaveAndRestoreTabUrls;
 			_alwaysRestoreInitialTabs = tabRestoreSettings.AlwaysRestoreInitialTabs;
@@ -1518,8 +2098,26 @@ public partial class MainWindow : Window
 				SetActiveChatTab(null);
 			}
 
+			if (!reloadedSignInWarningSettings.Enabled ||
+				!wasSignInWarningEnabled ||
+				detectorsChanged)
+			{
+				ResetAllSignInWarningStates();
+			}
+			else
+			{
+				UpdateSignInWarningVisualStates();
+			}
+
 			RestoreWindowPlacement(uiState);
-			return uiState;
+			var action = !reloadedSignInWarningSettings.Enabled
+				? SignInWarningReloadAction.None
+				: !wasSignInWarningEnabled ||
+					detectorsChanged ||
+					!ReferenceEquals(previousActiveTabState, _activeChatTabState)
+					? SignInWarningReloadAction.BeginDisplayCycle
+					: SignInWarningReloadAction.RequestCurrentCycle;
+			return (uiState, action);
 		}
 		catch (Exception ex)
 		{
@@ -1530,6 +2128,69 @@ public partial class MainWindow : Window
 		{
 			_suppressUiStateSave = previousSuppressUiStateSave;
 		}
+	}
+
+	/// <summary>
+	/// サービス検出条件を保存順も含めて比較します。
+	/// </summary>
+	private static bool AreServiceSignInDetectorsEquivalent(
+		IReadOnlyList<ServiceSignInDetectorSettings>? left,
+		IReadOnlyList<ServiceSignInDetectorSettings>? right)
+	{
+		if (ReferenceEquals(left, right))
+		{
+			return true;
+		}
+
+		if (left == null || right == null || left.Count != right.Count)
+		{
+			return false;
+		}
+
+		for (var index = 0; index < left.Count; index++)
+		{
+			var leftDetector = left[index];
+			var rightDetector = right[index];
+			if (!string.Equals(leftDetector.ServiceName, rightDetector.ServiceName, StringComparison.Ordinal) ||
+				!AreStringListsEquivalent(leftDetector.HostPatterns, rightDetector.HostPatterns) ||
+				!AreStringListsEquivalent(leftDetector.SignedOutPathPrefixes, rightDetector.SignedOutPathPrefixes) ||
+				!AreStringListsEquivalent(leftDetector.SignedOutSelectors, rightDetector.SignedOutSelectors) ||
+				!AreStringListsEquivalent(leftDetector.SignedInSelectors, rightDetector.SignedInSelectors))
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static bool AreStringListsEquivalent(
+		IReadOnlyList<string>? left,
+		IReadOnlyList<string>? right)
+	{
+		if (ReferenceEquals(left, right))
+		{
+			return true;
+		}
+
+		return left != null &&
+			right != null &&
+			left.SequenceEqual(right, StringComparer.Ordinal);
+	}
+
+	/// <summary>
+	/// 設定変更後に全タブの判定結果と表示サイクルを未判定状態へ戻します。
+	/// </summary>
+	private void ResetAllSignInWarningStates()
+	{
+		foreach (var tabState in _chatTabStates)
+		{
+			tabState.DisplayCycleGeneration = 0;
+			tabState.LastWarnedDisplayCycleGeneration = -1;
+			tabState.LastKnownSignInStatus = ServiceSignInStatus.Unknown;
+		}
+
+		UpdateSignInWarningVisualStates();
 	}
 
 	private void WebView_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -1737,6 +2398,9 @@ public partial class MainWindow : Window
 				Debug.WriteLine($"WebView2テーマ設定エラー: {ex.GetType().Name}");
 			}
 		}
+
+		// テーマまたはハイコントラスト変更後も、警告色と通常色の優先順位を維持する。
+		UpdateSignInWarningVisualStates();
 	}
 
 	/// <summary>
@@ -1781,16 +2445,24 @@ public partial class MainWindow : Window
 	}
 
 	/// <summary>
-	/// Windows 追従中だけ、OS の設定変更に合わせて実効テーマを更新します。
+	/// OS の表示設定変更に合わせて、実効テーマまたは警告のハイコントラスト表示を更新します。
 	/// </summary>
 	private void SystemEvents_UserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
 	{
-		if (_mainViewModel?.SelectedThemeMode != AppThemeMode.System || Dispatcher.HasShutdownStarted)
+		if (Dispatcher.HasShutdownStarted)
 		{
 			return;
 		}
 
-		Dispatcher.BeginInvoke(() => ApplySelectedThemeMode(useLightFallback: false));
+		Dispatcher.BeginInvoke(() =>
+		{
+			if (_mainViewModel?.SelectedThemeMode == AppThemeMode.System)
+			{
+				ApplySelectedThemeMode(useLightFallback: false);
+			}
+
+			UpdateSignInWarningVisualStates();
+		});
 	}
 
 	/// <summary>
@@ -1807,8 +2479,25 @@ public partial class MainWindow : Window
 		_isSystemThemeEventSubscribed = false;
 	}
 
+	/// <summary>
+	/// ウィンドウを閉じる前に非同期判定を無効化し、終了後の警告表示を防ぎます。
+	/// </summary>
+	protected override void OnClosing(CancelEventArgs e)
+	{
+		_isClosing = true;
+		InvalidateAllSignInChecks();
+		base.OnClosing(e);
+
+		if (e.Cancel)
+		{
+			_isClosing = false;
+			BeginSignInDisplayCycle(_activeChatTabState);
+		}
+	}
+
 	protected override void OnClosed(EventArgs e)
 	{
+		InvalidateAllSignInChecks();
 		SaveCurrentUiStateImmediately();
 		_suppressUiStateSave = true;
 		_uiStateSaveTimer.Stop();
@@ -1834,6 +2523,8 @@ public partial class MainWindow : Window
 		SizeChanged -= MainWindow_SizeOrPositionChanged;
 		LocationChanged -= MainWindow_LocationChanged;
 		StateChanged -= MainWindow_StateChanged;
+		Activated -= MainWindow_Activated;
+		Deactivated -= MainWindow_Deactivated;
 		base.OnClosed(e);
 	}
 }
