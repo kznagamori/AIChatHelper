@@ -56,6 +56,8 @@ public class SettingsService : ISettingsService
 		config.Config.TabRestoreSettings ??= new TabRestoreSettings();
 		config.Config.ExecuteAfterSendSettings ??= new ExecuteAfterSendSettings();
 		config.Config.ExecuteAfterSendSettings.ServiceExecutors ??= new List<ServiceExecutorSettings>();
+		config.Config.SignInWarningSettings ??= new SignInWarningSettings();
+		config.Config.SignInWarningSettings.ServiceDetectors ??= new List<ServiceSignInDetectorSettings>();
 		config.Config.UiState ??= new UiStateSettings();
 		config.Config.UiState.LeftPaneTabs ??= new List<LeftPaneTabState>();
 
@@ -126,6 +128,59 @@ public class SettingsService : ISettingsService
 
 			serviceExecutor.KeyboardFallback =
 				NormalizeChoice(serviceExecutor.KeyboardFallback, KeyboardFallbackValues, "None");
+		}
+
+		var signInWarningSettings = config.Config.SignInWarningSettings;
+		if (signInWarningSettings.DetectionDelayMs < 0 || signInWarningSettings.DetectionDelayMs > 10000)
+		{
+			signInWarningSettings.DetectionDelayMs = 800;
+		}
+
+		if (signInWarningSettings.ServiceDetectors.Count == 0)
+		{
+			signInWarningSettings.ServiceDetectors = ServiceSignInDetectorDefaults.Create();
+		}
+
+		foreach (var detector in signInWarningSettings.ServiceDetectors)
+		{
+			detector.ServiceName = (detector.ServiceName ?? string.Empty).Trim();
+			if (string.IsNullOrWhiteSpace(detector.ServiceName))
+			{
+				throw new InvalidOperationException("ServiceDetectors の ServiceName は空にできません。");
+			}
+
+			detector.HostPatterns = ValidateStringList(
+				detector.HostPatterns,
+				$"{detector.ServiceName} の HostPatterns",
+				requireAtLeastOne: true)
+				.Select(host => NormalizeHostPattern(host, detector.ServiceName))
+				.ToList();
+
+			detector.SignedOutPathPrefixes = ValidateStringList(
+				detector.SignedOutPathPrefixes,
+				$"{detector.ServiceName} の SignedOutPathPrefixes",
+				requireAtLeastOne: false)
+				.Select(path => NormalizeSignedOutPathPrefix(path, detector.ServiceName))
+				.ToList();
+
+			detector.SignedOutSelectors = ValidateStringList(
+				detector.SignedOutSelectors,
+				$"{detector.ServiceName} の SignedOutSelectors",
+				requireAtLeastOne: false);
+
+			detector.SignedInSelectors = ValidateStringList(
+				detector.SignedInSelectors,
+				$"{detector.ServiceName} の SignedInSelectors",
+				requireAtLeastOne: false);
+
+			// 利用者の独自ルールを維持し、製品が出力した既知の旧Gemini既定値だけを更新する。
+			ServiceSignInDetectorDefaults.TryUpgradeLegacyGeminiDetector(detector);
+
+			if (detector.SignedOutPathPrefixes.Count == 0 && detector.SignedOutSelectors.Count == 0)
+			{
+				throw new InvalidOperationException(
+					$"{detector.ServiceName} には SignedOutPathPrefixes または SignedOutSelectors が 1 件以上必要です。");
+			}
 		}
 
 		var uiState = config.Config.UiState;
@@ -272,6 +327,36 @@ public class SettingsService : ISettingsService
 		return result;
 	}
 
+	private static string NormalizeHostPattern(string value, string serviceName)
+	{
+		var host = value.Trim().TrimEnd('.');
+		if (host.Length == 0 ||
+			host.Any(char.IsWhiteSpace) ||
+			host.IndexOfAny(new[] { '/', '\\', ':', '?', '#', '@', '*' }) >= 0 ||
+			Uri.CheckHostName(host) != UriHostNameType.Dns ||
+			!Uri.TryCreate($"https://{host}/", UriKind.Absolute, out var uri))
+		{
+			throw new InvalidOperationException($"{serviceName} の HostPatterns に無効なホスト名があります: {value}");
+		}
+
+		return uri.IdnHost.TrimEnd('.').ToLowerInvariant();
+	}
+
+	private static string NormalizeSignedOutPathPrefix(string value, string serviceName)
+	{
+		var path = value.Trim();
+		if (!path.StartsWith("/", StringComparison.Ordinal) ||
+			path == "/" ||
+			path.Contains('?') ||
+			path.Contains('#'))
+		{
+			throw new InvalidOperationException(
+				$"{serviceName} の SignedOutPathPrefixes に無効なパスがあります: {value}");
+		}
+
+		return path.TrimEnd('/');
+	}
+
 	private static string NormalizeChoice(string? value, HashSet<string> candidates, string fallback)
 	{
 		var candidate = (value ?? string.Empty).Trim();
@@ -338,6 +423,25 @@ public class SettingsService : ISettingsService
 		builder.AppendLine($"SaveAndRestoreTabUrls = {ToTomlBoolean(config.Config.TabRestoreSettings.SaveAndRestoreTabUrls)}");
 		builder.AppendLine("# true: 保存済みタブより優先して、ChatSites を初期 URL で各 1 タブ開く");
 		builder.AppendLine($"AlwaysRestoreInitialTabs = {ToTomlBoolean(config.Config.TabRestoreSettings.AlwaysRestoreInitialTabs)}");
+		builder.AppendLine();
+
+		builder.AppendLine("[Config.SignInWarningSettings]");
+		builder.AppendLine("# true: 未サインイン時の質問内容の取り扱いリスクを警告する");
+		builder.AppendLine($"Enabled = {ToTomlBoolean(config.Config.SignInWarningSettings.Enabled)}");
+		builder.AppendLine("# ナビゲーションまたはアクティブ項目変更後、DOM 判定まで待つ時間");
+		builder.AppendLine($"DetectionDelayMs = {config.Config.SignInWarningSettings.DetectionDelayMs}");
+
+		foreach (var detector in config.Config.SignInWarningSettings.ServiceDetectors)
+		{
+			builder.AppendLine();
+			builder.AppendLine("[[Config.SignInWarningSettings.ServiceDetectors]]");
+			builder.AppendLine($"ServiceName = \"{EscapeTomlString(detector.ServiceName)}\"");
+			builder.AppendLine($"HostPatterns = {BuildInlineStringArray(detector.HostPatterns)}");
+			builder.AppendLine($"SignedOutPathPrefixes = {BuildInlineStringArray(detector.SignedOutPathPrefixes)}");
+			AppendStringArray(builder, "SignedOutSelectors", detector.SignedOutSelectors);
+			AppendStringArray(builder, "SignedInSelectors", detector.SignedInSelectors);
+		}
+
 		builder.AppendLine();
 
 		builder.AppendLine("[Config.ExecuteAfterSendSettings]");

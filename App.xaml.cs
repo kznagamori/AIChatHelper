@@ -68,6 +68,8 @@ public partial class App : Application
 		services.AddSingleton<IHistoryService, HistoryService>();
 		// テンプレートサービスを登録
 		services.AddSingleton<ITemplateService, TemplateService>();
+		// チャットサービスのサインイン状態判定サービスを登録
+		services.AddSingleton<IServiceSignInDetector, ServiceSignInDetector>();
 		// ライセンスサービスの登録
 		services.AddSingleton<ILicenseService, LicenseService>();
 
@@ -79,6 +81,7 @@ public partial class App : Application
 		services.AddTransient<Views.InformationWindow>();
 		services.AddTransient<ViewModels.InformationWindowViewModel>();
 		services.AddTransient<Views.SettingsWindow>();
+		services.AddTransient<Views.SignInSecurityWarningWindow>();
 		services.AddTransient<ViewModels.SettingsWindowViewModel>();
 		// 他のサービスやウィンドウもここに登録
 	}

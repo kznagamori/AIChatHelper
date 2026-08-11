@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+		xmlns:controls="clr-namespace:AIChatHelper.Views.Controls"
         Style="{StaticResource MaterialDesignWindow}"
         TextElement.Foreground="{DynamicResource MaterialDesign.Brush.Foreground}"
         Background="{DynamicResource MaterialDesign.Brush.Background}"
@@ -267,6 +268,7 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+								<RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="240" />
@@ -290,7 +292,13 @@
                             <CheckBox Grid.Row="1"
                                       Grid.Column="1"
                                       Content="起動時にウィンドウ位置を復元する"
-                                      IsChecked="{Binding UiStateRestoreWindowPosition, Mode=TwoWay}" />
+                                      IsChecked="{Binding UiStateRestoreWindowPosition, Mode=TwoWay}"
+									  Margin="0,0,0,8" />
+							<CheckBox Grid.Row="2"
+							          Grid.Column="1"
+							          Content="未サインイン時のセキュリティ警告を表示する"
+							          IsChecked="{Binding SignInWarningEnabled, Mode=TwoWay}"
+							          ToolTip="未サインイン時の質問内容の取り扱いリスクを警告します。サインインするまで使用しないよう促します。" />
                         </Grid>
 
                         <Separator Margin="0,20,0,16" />
@@ -720,6 +728,186 @@
                     </Grid>
                 </ScrollViewer>
             </TabItem>
+
+			<TabItem Header="サインイン警告">
+				<!-- 最小ウィンドウサイズでもサービス別ルールの全項目へ到達できるようにする。 -->
+				<ScrollViewer VerticalScrollBarVisibility="Auto"
+				              HorizontalScrollBarVisibility="Disabled">
+					<Grid Margin="0,16,16,16">
+						<Grid.RowDefinitions>
+							<RowDefinition Height="Auto" />
+							<RowDefinition Height="Auto" />
+							<RowDefinition Height="Auto" />
+							<RowDefinition Height="Auto" />
+							<RowDefinition Height="Auto" />
+						</Grid.RowDefinitions>
+
+						<Grid Grid.Row="0" Margin="0,0,0,16">
+							<Grid.RowDefinitions>
+								<RowDefinition Height="Auto" />
+								<RowDefinition Height="Auto" />
+							</Grid.RowDefinitions>
+							<Grid.ColumnDefinitions>
+								<ColumnDefinition Width="220" />
+								<ColumnDefinition Width="160" />
+								<ColumnDefinition Width="*" />
+							</Grid.ColumnDefinitions>
+							<CheckBox Grid.Row="0"
+							          Grid.Column="0"
+							          Grid.ColumnSpan="3"
+							          Content="未サインイン時のセキュリティ警告を表示する"
+							          IsChecked="{Binding SignInWarningEnabled, Mode=TwoWay}"
+							          Margin="0,0,0,8"
+							          ToolTip="未サインイン時の質問内容の取り扱いリスクを警告します。サインインするまで使用しないよう促します。" />
+							<TextBlock Grid.Row="1"
+							           Grid.Column="0"
+							           Text="判定待ち時間 ms"
+							           VerticalAlignment="Center"
+							           Margin="0,0,8,0" />
+							<TextBox Grid.Row="1"
+							         Grid.Column="1"
+							         Text="{Binding SignInWarningDetectionDelayMs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+							         Style="{StaticResource SettingsSingleLineTextBoxStyle}" />
+						</Grid>
+
+						<Grid Grid.Row="1" Margin="0,0,0,8">
+							<Grid.ColumnDefinitions>
+								<ColumnDefinition Width="*" />
+								<ColumnDefinition Width="Auto" />
+							</Grid.ColumnDefinitions>
+							<TextBlock Grid.Column="0"
+							           Text="サービス別検出設定"
+							           FontWeight="SemiBold"
+							           VerticalAlignment="Center" />
+							<StackPanel Grid.Column="1" Orientation="Horizontal">
+								<Button Command="{Binding AddServiceSignInDetectorCommand}"
+								        ToolTip="追加"
+								        Style="{StaticResource SettingsIconButtonStyle}">
+									<materialDesign:PackIcon Kind="Plus" Width="20" Height="20" />
+								</Button>
+								<Button Command="{Binding RemoveServiceSignInDetectorCommand}"
+								        ToolTip="削除"
+								        Style="{StaticResource SettingsIconButtonStyle}">
+									<materialDesign:PackIcon Kind="DeleteOutline" Width="20" Height="20" />
+								</Button>
+								<Button Command="{Binding MoveServiceSignInDetectorUpCommand}"
+								        ToolTip="上へ"
+								        Style="{StaticResource SettingsIconButtonStyle}">
+									<materialDesign:PackIcon Kind="ArrowUp" Width="20" Height="20" />
+								</Button>
+								<Button Command="{Binding MoveServiceSignInDetectorDownCommand}"
+								        ToolTip="下へ"
+								        Style="{StaticResource SettingsIconButtonStyle}">
+									<materialDesign:PackIcon Kind="ArrowDown" Width="20" Height="20" />
+								</Button>
+							</StackPanel>
+						</Grid>
+
+						<DataGrid Grid.Row="2"
+						          Style="{StaticResource SettingsDataGridStyle}"
+						          ItemsSource="{Binding ServiceSignInDetectors}"
+						          SelectedItem="{Binding SelectedServiceSignInDetector, Mode=TwoWay}"
+						          AutoGenerateColumns="False"
+						          CanUserAddRows="False"
+						          CanUserDeleteRows="False"
+						          CanUserSortColumns="False"
+						          HeadersVisibility="Column"
+						          MinHeight="140"
+						          MaxHeight="180"
+						          Background="{DynamicResource MaterialDesign.Brush.Background}"
+						          Foreground="{DynamicResource MaterialDesign.Brush.Foreground}">
+							<DataGrid.Columns>
+								<DataGridTextColumn Header="ServiceName"
+								                    Width="220"
+								                    ElementStyle="{StaticResource SettingsDataGridTextBlockStyle}"
+								                    EditingElementStyle="{StaticResource SettingsDataGridTextBoxStyle}"
+								                    Binding="{Binding ServiceName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+								<DataGridTextColumn Header="HostPatterns"
+								                    Width="*"
+								                    IsReadOnly="True"
+								                    ElementStyle="{StaticResource SettingsDataGridTextBlockStyle}"
+								                    Binding="{Binding HostPatterns.Count}" />
+								<DataGridTextColumn Header="SignedOutPaths"
+								                    Width="*"
+								                    IsReadOnly="True"
+								                    ElementStyle="{StaticResource SettingsDataGridTextBlockStyle}"
+								                    Binding="{Binding SignedOutPathPrefixes.Count}" />
+								<DataGridTextColumn Header="DOM Selectors"
+								                    Width="*"
+								                    IsReadOnly="True"
+								                    ElementStyle="{StaticResource SettingsDataGridTextBlockStyle}"
+								                    Binding="{Binding SignedOutSelectors.Count}" />
+							</DataGrid.Columns>
+						</DataGrid>
+
+						<Grid Grid.Row="3" Margin="0,16,0,12">
+							<Grid.ColumnDefinitions>
+								<ColumnDefinition Width="140" />
+								<ColumnDefinition Width="320" />
+								<ColumnDefinition Width="*" />
+							</Grid.ColumnDefinitions>
+							<TextBlock Grid.Column="0"
+							           Text="サービス名"
+							           FontWeight="SemiBold"
+							           VerticalAlignment="Center" />
+							<TextBox Grid.Column="1"
+							         Text="{Binding SelectedServiceSignInDetector.ServiceName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+							         Style="{StaticResource SettingsSingleLineTextBoxStyle}" />
+						</Grid>
+
+						<Grid Grid.Row="4">
+							<Grid.RowDefinitions>
+								<RowDefinition Height="Auto" />
+								<RowDefinition Height="Auto" />
+							</Grid.RowDefinitions>
+							<Grid.ColumnDefinitions>
+								<ColumnDefinition Width="*" />
+								<ColumnDefinition Width="*" />
+							</Grid.ColumnDefinitions>
+							<controls:EditableStringListEditor Grid.Row="0"
+							                                   Grid.Column="0"
+							                                   Margin="0,0,8,16"
+							                                   Title="HostPatterns"
+							                                   ItemsSource="{Binding SelectedServiceSignInDetector.HostPatterns}"
+							                                   SelectedItem="{Binding SelectedServiceSignInDetector.SelectedHostPattern, Mode=TwoWay}"
+							                                   AddCommand="{Binding AddSignInHostPatternCommand}"
+							                                   RemoveCommand="{Binding RemoveSignInHostPatternCommand}"
+							                                   MoveUpCommand="{Binding MoveSignInHostPatternUpCommand}"
+							                                   MoveDownCommand="{Binding MoveSignInHostPatternDownCommand}" />
+							<controls:EditableStringListEditor Grid.Row="0"
+							                                   Grid.Column="1"
+							                                   Margin="8,0,0,16"
+							                                   Title="SignedOutPathPrefixes"
+							                                   ItemsSource="{Binding SelectedServiceSignInDetector.SignedOutPathPrefixes}"
+							                                   SelectedItem="{Binding SelectedServiceSignInDetector.SelectedSignedOutPathPrefix, Mode=TwoWay}"
+							                                   AddCommand="{Binding AddSignedOutPathPrefixCommand}"
+							                                   RemoveCommand="{Binding RemoveSignedOutPathPrefixCommand}"
+							                                   MoveUpCommand="{Binding MoveSignedOutPathPrefixUpCommand}"
+							                                   MoveDownCommand="{Binding MoveSignedOutPathPrefixDownCommand}" />
+							<controls:EditableStringListEditor Grid.Row="1"
+							                                   Grid.Column="0"
+							                                   Margin="0,0,8,0"
+							                                   Title="SignedOutSelectors"
+							                                   ItemsSource="{Binding SelectedServiceSignInDetector.SignedOutSelectors}"
+							                                   SelectedItem="{Binding SelectedServiceSignInDetector.SelectedSignedOutSelector, Mode=TwoWay}"
+							                                   AddCommand="{Binding AddSignedOutSelectorCommand}"
+							                                   RemoveCommand="{Binding RemoveSignedOutSelectorCommand}"
+							                                   MoveUpCommand="{Binding MoveSignedOutSelectorUpCommand}"
+							                                   MoveDownCommand="{Binding MoveSignedOutSelectorDownCommand}" />
+							<controls:EditableStringListEditor Grid.Row="1"
+							                                   Grid.Column="1"
+							                                   Margin="8,0,0,0"
+							                                   Title="SignedInSelectors"
+							                                   ItemsSource="{Binding SelectedServiceSignInDetector.SignedInSelectors}"
+							                                   SelectedItem="{Binding SelectedServiceSignInDetector.SelectedSignedInSelector, Mode=TwoWay}"
+							                                   AddCommand="{Binding AddSignedInSelectorCommand}"
+							                                   RemoveCommand="{Binding RemoveSignedInSelectorCommand}"
+							                                   MoveUpCommand="{Binding MoveSignedInSelectorUpCommand}"
+							                                   MoveDownCommand="{Binding MoveSignedInSelectorDownCommand}" />
+						</Grid>
+					</Grid>
+				</ScrollViewer>
+			</TabItem>
 
             <TabItem Header="表示状態">
 				<!-- 上位タブ追加後も最小ウィンドウサイズですべての状態項目へ到達できるようにする。 -->

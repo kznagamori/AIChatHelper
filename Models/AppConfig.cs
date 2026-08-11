@@ -24,6 +24,8 @@ public class Config
 	public TabRestoreSettings TabRestoreSettings { get; set; } = new TabRestoreSettings();
 	// チャット入力後に実行する処理の設定
 	public ExecuteAfterSendSettings ExecuteAfterSendSettings { get; set; } = new ExecuteAfterSendSettings();
+	// チャットサービスのサインイン状態警告に関する設定
+	public SignInWarningSettings SignInWarningSettings { get; set; } = new SignInWarningSettings();
 	// アプリの表示状態に関する設定
 	public UiStateSettings UiState { get; set; } = new UiStateSettings();
 }
@@ -66,6 +68,58 @@ public class ServiceExecutorSettings
 	public List<string> UrlPatterns { get; set; } = new List<string>();
 	public List<string> SubmitButtonSelectors { get; set; } = new List<string>();
 	public string KeyboardFallback { get; set; } = "None";
+}
+
+/// <summary>
+/// アクティブなチャットサービスで未サインイン状態を検出した際の警告設定を表します。
+/// </summary>
+public class SignInWarningSettings
+{
+	/// <summary>
+	/// 未サインイン警告を有効にするかどうかを取得または設定します。
+	/// </summary>
+	public bool Enabled { get; set; } = false;
+
+	/// <summary>
+	/// 画面遷移後に DOM 判定を開始するまでの待機時間をミリ秒で取得または設定します。
+	/// </summary>
+	public int DetectionDelayMs { get; set; } = 800;
+
+	/// <summary>
+	/// サービス別のサインイン状態検出条件を取得または設定します。
+	/// </summary>
+	public List<ServiceSignInDetectorSettings> ServiceDetectors { get; set; } = new List<ServiceSignInDetectorSettings>();
+}
+
+/// <summary>
+/// 一つのチャットサービスに対するサインイン状態の検出条件を表します。
+/// </summary>
+public class ServiceSignInDetectorSettings
+{
+	/// <summary>
+	/// 警告とログに使用するサービス名を取得または設定します。
+	/// </summary>
+	public string ServiceName { get; set; } = string.Empty;
+
+	/// <summary>
+	/// 検出対象とするホスト名を取得または設定します。
+	/// </summary>
+	public List<string> HostPatterns { get; set; } = new List<string>();
+
+	/// <summary>
+	/// 未サインイン状態を示す URL パスの接頭辞を取得または設定します。
+	/// </summary>
+	public List<string> SignedOutPathPrefixes { get; set; } = new List<string>();
+
+	/// <summary>
+	/// 未サインイン状態を示す表示要素の CSS セレクターを取得または設定します。
+	/// </summary>
+	public List<string> SignedOutSelectors { get; set; } = new List<string>();
+
+	/// <summary>
+	/// サインイン済み状態を示す表示要素の CSS セレクターを取得または設定します。
+	/// </summary>
+	public List<string> SignedInSelectors { get; set; } = new List<string>();
 }
 
 public class UiStateSettings

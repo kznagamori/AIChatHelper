@@ -17,6 +17,7 @@ AIChatHelper は、ChatGPT、Gemini、Claude などの AI チャットサービ�
 - テンプレートをフォルダー階層付きツリービューで表示
 - チャット入力後に、必要に応じてサービス側の実行ボタンも押す「送信後実行」
 - ChatGPT、Gemini、Claude 向けの送信後実行設定
+- ChatGPT、Gemini、Claude の未サインイン状態を検出した場合の警告
 - プロンプト履歴の保存、検索、管理
 - Windows の設定に合わせる・ライト・ダークの3つから選べるテーマ設定
 - 左右ペインの表示切り替えとサイズ調整
@@ -94,6 +95,16 @@ AIChatHelper は、ChatGPT、Gemini、Claude などの AI チャットサービ�
 - `起動時は常に登録済みチャットサイトへ戻す`: 前回のタブ状態を使わず、`[[ChatSites]]` を登録順に各 1 タブずつ開く
 
 両方を有効にした場合は、登録済みチャットサイトへ戻す設定が優先されます。外部リンクや登録 URL と別ドメインのページは保存されません。
+
+### 未サインイン警告
+
+設定ウィンドウの「未サインイン時のセキュリティ警告を表示する」を有効にすると、アクティブな ChatGPT、Gemini、Claude で明確な未サインイン根拠を検出した場合に警告します。未サインインのまま質問すると、入力内容がサービス側の学習に利用されたり、意図しない範囲で取り扱われたり、漏えいしたりする可能性があるため、サインインするまで使用しないよう促す機能です。
+
+判定は登録したチャットサイトと同じドメイン内の URL、および表示中のログイン要素を使用します。Cookie、アクセストークン、ページ本文、入力内容は読み取りません。読込中や根拠が不十分な場合は、誤警告を避けるため警告しません。
+
+未サインインのタブへ切り替えて表示するたびに、専用のセキュリティ警告を1回表示します。ダイアログを閉じても、対象タブの警告アイコンと警告色の枠は残ります。明確なサインイン済み状態を確認した場合、機能を無効化した場合、または検出設定を変更した場合に解除されます。詳細設定の「サインイン警告」では、判定待ち時間とサービス別のホスト、URL パス、CSS セレクターを編集できます。
+
+**ここに、未サインイン警告ダイアログが表示された画面のキャプチャ画像を貼ってください**
 
 ### 履歴
 
@@ -197,8 +208,8 @@ template/
 
 設定項目は「基本設定」と「詳細設定」に分かれています。設定ウィンドウを開いた時は基本設定が表示されます。
 
-- 基本設定: テーマ、ウィンドウ位置復元、チャットサイト、エディタ、テンプレートディレクトリ、タブ復元
-- 詳細設定: チャットサイト、入力欄、エディタ、テンプレート、送信後実行、表示状態
+- 基本設定: テーマ、ウィンドウ位置復元、未サインイン警告、チャットサイト、エディタ、テンプレートディレクトリ、タブ復元
+- 詳細設定: チャットサイト、入力欄、エディタ、テンプレート、送信後実行、サインイン警告、表示状態
 
 基本設定と詳細設定に重複して表示される項目は同期されます。どちらで編集しても、保存前からもう一方へ同じ値が反映されます。
 
@@ -214,7 +225,7 @@ template/
 - `再読込`: 未保存の編集内容を破棄し、現在の `settings.toml` を再読込
 - `閉じる`: 設定ウィンドウを閉じる。未保存の編集内容は保存されず、保存済みのテーマ、ペイン表示、右ペイン選択、送信後実行、ウィンドウ設定がメイン画面へ再反映
 
-チャットサイト、入力欄セレクター、エディタ、テンプレート、送信後実行の詳細設定は、確実に反映するため保存後にアプリケーションを再起動してください。
+チャットサイト、入力欄セレクター、エディタ、テンプレート、送信後実行の詳細設定は、確実に反映するため保存後にアプリケーションを再起動してください。サインイン警告は、設定ウィンドウを閉じた時点で再起動せず反映されます。
 
 ![image-20260720222315826](./Assets/image-20260720222315826.png)
 
@@ -243,6 +254,8 @@ WebView2 内のスクロール位置やページ内 UI 状態は保存しませ�
 - `[Config.EditorSettings]`: エディタの確認ダイアログやクリア時テンプレート
 - `[Config.TemplateSettings]`: テンプレートディレクトリ
 - `[Config.TabRestoreSettings]`: タブ URL と初期タブの復元方法
+- `[Config.SignInWarningSettings]`: 未サインイン時のセキュリティ警告の有効状態と判定待ち時間
+- `[[Config.SignInWarningSettings.ServiceDetectors]]`: サービス別のサインイン状態検出設定
 - `[Config.ExecuteAfterSendSettings]`: 送信後実行の待機時間と未対応時の動作
 - `[[Config.ExecuteAfterSendSettings.ServiceExecutors]]`: サービス別の実行設定
 - `[Config.UiState]`: アプリが自動保存する表示状態
@@ -287,6 +300,17 @@ TemplateDirectory = "template"
 [Config.TabRestoreSettings]
 SaveAndRestoreTabUrls = false
 AlwaysRestoreInitialTabs = false
+
+[Config.SignInWarningSettings]
+Enabled = false
+DetectionDelayMs = 800
+
+[[Config.SignInWarningSettings.ServiceDetectors]]
+ServiceName = "ChatGPT"
+HostPatterns = ["chatgpt.com", "chat.openai.com"]
+SignedOutPathPrefixes = ["/auth/login", "/auth/signup"]
+SignedOutSelectors = ['[data-testid="login-button"]', 'a[href^="/auth/login"]']
+SignedInSelectors = ['[data-testid="profile-button"]', '[data-testid="account-menu-button"]']
 
 [Config.ExecuteAfterSendSettings]
 ExecutionTimeoutMs = 3000

@@ -8,9 +8,9 @@
 - `再読込`: 未保存の編集内容を破棄し、ファイルの内容を読み直します。
 - `閉じる`: 設定ウィンドウを閉じます。未保存の編集内容は保存されず、保存済みのテーマ、ペイン表示、右ペイン選択、送信後実行、ウィンドウ設定がメイン画面へ再反映されます。
 
-基本設定には、テーマ、ウィンドウ位置復元、チャットサイト、エディタ、テンプレートディレクトリ、タブ復元を表示します。詳細設定には、チャットサイト、入力欄、エディタ、テンプレート、送信後実行、表示状態を表示します。
+基本設定には、テーマ、ウィンドウ位置復元、未サインイン警告、チャットサイト、エディタ、テンプレートディレクトリ、タブ復元を表示します。詳細設定には、チャットサイト、入力欄、エディタ、テンプレート、送信後実行、サインイン警告、表示状態を表示します。
 
-チャットサイト、入力欄セレクター、エディタ、テンプレート、送信後実行の詳細設定は、確実に反映するため保存後にアプリケーションを再起動してください。テーマなど一部の UI 状態は、設定ウィンドウを閉じた時点で反映されます。
+チャットサイト、入力欄セレクター、エディタ、テンプレート、送信後実行の詳細設定は、確実に反映するため保存後にアプリケーションを再起動してください。テーマとサインイン警告など一部の設定は、設定ウィンドウを閉じた時点で反映されます。
 
 ファイルを直接編集する場合は、アプリケーションの自動保存による上書きを避けるため、アプリケーションを終了してから編集してください。アプリケーションが設定を保存する際は、直前のファイルを `settings.toml.bak` へバックアップします。
 
@@ -23,6 +23,8 @@
 - `[Config.EditorSettings]`
 - `[Config.TemplateSettings]`
 - `[Config.TabRestoreSettings]`
+- `[Config.SignInWarningSettings]`
+- `[[Config.SignInWarningSettings.ServiceDetectors]]`
 - `[Config.ExecuteAfterSendSettings]`
 - `[[Config.ExecuteAfterSendSettings.ServiceExecutors]]`
 - `[Config.UiState]`
@@ -165,6 +167,84 @@ AlwaysRestoreInitialTabs = false
 例えば、登録 URL が `https://chat.openai.com/` のままでは、別ドメインである `https://chatgpt.com/` のページ URL は保存対象外です。現在の ChatGPT を使用する場合は、`[[ChatSites]]` の URL を `https://chatgpt.com/` にしてください。
 
 URL のパスやクエリには会話 ID などが含まれる場合があります。`SaveAndRestoreTabUrls = true` にすると、対象 URL は `settings.toml` の `CurrentUrl` に平文で保存されます。また、機能を無効にした直後の最初の保存では、直前の内容を保持する `settings.toml.bak` に URL が残る場合があります。その後の設定保存でバックアップも上書きされます。
+
+## Config.SignInWarningSettings
+
+アクティブなチャットサービスで未サインインの根拠を検出した場合のセキュリティ警告を設定します。未サインインのまま質問すると、入力内容がサービス側の学習に利用されたり、意図しない範囲で取り扱われたり、漏えいしたりする可能性があるため、サインインするまで使用しないよう促します。この判定はサービスの URL と表示中の DOM 要素に基づくヒューリスティックであり、明確な根拠がない場合は新しい警告を表示しません。
+
+```toml
+[Config.SignInWarningSettings]
+Enabled = false
+DetectionDelayMs = 800
+```
+
+項目:
+
+- `Enabled`: 未サインイン時のセキュリティ警告を有効にするか。既定値は `false`。
+- `DetectionDelayMs`: ナビゲーション完了やタブ切り替えから DOM 判定まで待つ時間。`0` から `10000` ms。
+
+警告対象は、タブ表示で選択中の項目、または縦分割／横分割で最後に操作した項目です。未サインインの対象へ切り替えて表示するたびに、1表示につき1回だけ専用ダイアログを表示します。ダイアログを閉じても、対象タブの警告アイコンと警告色の枠は残ります。明確なサインイン済み状態を確認した場合、機能を無効化した場合、検出設定を変更した場合、またはタブを閉じた場合に解除されます。
+
+アプリが非アクティブ、最小化中、設定ウィンドウ表示中の場合は警告しません。設定ウィンドウで保存して閉じると、アプリを再起動せず新しい設定が反映されます。旧バージョンの `WarningCooldownSeconds` がファイルに残っていても読み込み時は無視され、設定ウィンドウから次に保存した際に削除されます。
+
+## Config.SignInWarningSettings.ServiceDetectors
+
+サービスごとのホスト、未サインイン URL、DOM セレクターを設定します。
+
+```toml
+[[Config.SignInWarningSettings.ServiceDetectors]]
+ServiceName = "ChatGPT"
+HostPatterns = ["chatgpt.com", "chat.openai.com"]
+SignedOutPathPrefixes = ["/auth/login", "/auth/signup"]
+SignedOutSelectors = [
+    '[data-testid="login-button"]',
+    'a[href^="/auth/login"]',
+]
+SignedInSelectors = [
+    '[data-testid="profile-button"]',
+    '[data-testid="account-menu-button"]',
+]
+```
+
+項目:
+
+- `ServiceName`: 警告文とログに使用するサービス名。
+- `HostPatterns`: 対象ホスト。完全一致または DNS サブドメインに一致します。
+- `SignedOutPathPrefixes`: 未サインインと判断する URL パス。`/login` は `/login` とその配下に一致し、`/login-example` には一致しません。
+- `SignedOutSelectors`: 表示中なら未サインインの根拠とする CSS セレクター。
+- `SignedInSelectors`: 表示中ならサインイン済みの根拠とする CSS セレクター。
+
+URL パスの一致を最優先し、それ以外では表示中の DOM 要素を確認します。未サインイン要素とサインイン済み要素が両方見つかった場合、どちらも見つからない場合、読込中や判定エラーの場合は状態不明として警告しません。
+
+判定は、対象タブを作成した `[[ChatSites]].Url` と同じスキームかつ同じドメイン内に制限されます。外部 OAuth ページでは DOM を確認しません。Cookie、アクセストークン、ページ本文、入力内容は読み取りません。
+
+初期設定には ChatGPT、Gemini、Claude の検出ルールが含まれます。サービス側 UI の変更で判定できなくなった場合はセレクターを更新してください。サービス別設定は1件以上必要です。全サービスの警告を止める場合は、リストを空にせず `Enabled = false` にします。
+
+### Geminiの未ログイン判定
+
+Geminiは、画面上のサインインボタンとは別に、非表示のGoogle共通バー用ログインリンクをDOMへ保持する場合があります。非表示リンクは未サインインの根拠として扱わないため、未ログイン状態を表す `body.viewer-signed-out` を第一候補にします。
+
+```toml
+[[Config.SignInWarningSettings.ServiceDetectors]]
+ServiceName = "Gemini"
+HostPatterns = ["gemini.google.com"]
+SignedOutPathPrefixes = []
+SignedOutSelectors = [
+    'body.viewer-signed-out',
+    'a[href*="accounts.google.com/ServiceLogin"]',
+    'a[href*="accounts.google.com/v3/signin"]',
+]
+SignedInSelectors = [
+    'a[aria-label*="Google Account"]',
+    'a[aria-label*="Google アカウント"]',
+    'button[aria-label*="Google Account"]',
+    'button[aria-label*="Google アカウント"]',
+]
+```
+
+以前の製品が出力したGeminiの既定設定と完全に一致する場合は、読込時に `body.viewer-signed-out` が自動追加されます。独自編集した設定は自動変更されません。カスタム設定でGemini未ログイン時に警告されない場合は、設定ウィンドウの「詳細設定」→「サインイン警告」で、Geminiの `SignedOutSelectors` 先頭へこのセレクターを追加してください。
+
+サインイン済み画面に非表示ログインリンクが残る可能性があるため、可視性判定を無効にしたり、非表示要素を一致扱いにしたりしないでください。
 
 ## Config.ExecuteAfterSendSettings
 
@@ -326,6 +406,17 @@ TemplateDirectory = "template"
 SaveAndRestoreTabUrls = false
 AlwaysRestoreInitialTabs = false
 
+[Config.SignInWarningSettings]
+Enabled = false
+DetectionDelayMs = 800
+
+[[Config.SignInWarningSettings.ServiceDetectors]]
+ServiceName = "ChatGPT"
+HostPatterns = ["chatgpt.com", "chat.openai.com"]
+SignedOutPathPrefixes = ["/auth/login", "/auth/signup"]
+SignedOutSelectors = ['[data-testid="login-button"]', 'a[href^="/auth/login"]']
+SignedInSelectors = ['[data-testid="profile-button"]', '[data-testid="account-menu-button"]']
+
 [Config.ExecuteAfterSendSettings]
 ExecutionTimeoutMs = 3000
 PostInputDelayMs = 100
@@ -358,6 +449,12 @@ TOML の構文が壊れている可能性があります。文字列の閉じ忘
 ### 送信後実行でボタンが押されない
 
 対象サービスの実行ボタン DOM が変わった可能性があります。`EnableDomAnalysisLog = true` にして Debug ログを確認し、`SubmitButtonSelectors` を調整してください。
+
+### 未サインインなのに警告されない
+
+`Config.SignInWarningSettings.Enabled = true` になっていることと、表示中のサービスが `HostPatterns` に一致していることを確認してください。登録した `[[ChatSites]].Url` と別ドメインへ移動している場合は判定しません。サービス側 UI が変わった場合は、`SignedOutPathPrefixes` または `SignedOutSelectors` の更新が必要です。
+
+誤警告を避けるため、読込中、通信エラー、サインイン状態の根拠が見つからない場合は新しい警告ダイアログを表示しません。ただし、そのタブで直前に未サインインを確認済みの場合は、安全のためタブヘッダーと枠の警告表示を維持します。別のタブから戻るなど、対象タブを新たに表示した際は再度ダイアログを表示します。
 
 ### テンプレートが表示されない
 
